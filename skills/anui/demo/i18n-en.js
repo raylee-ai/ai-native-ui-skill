@@ -49,7 +49,7 @@ window.ANUI_DICT = {
   "按钮是复用最多的组件，本月引用增加 23%，比输入框高 8 个百分点。": "Button is the most reused component: references are up 23% this month, 8 points ahead of Input.",
   "表单类组件也在同一周期走强。": "Form components strengthened over the same period.",
   "追问": "Follow-ups", "哪些组件最常被复用": "Which components are reused most", "对比 OLED 与高对比主题": "Compare the OLED and high-contrast themes",
-  "复制": "Copy", "重试": "Retry", "赞": "Like", "踩": "Dislike", "已复制": "Copied",
+  "复制": "Copy", "重试": "Retry", "赞": "Like", "踩": "Dislike", "已复制": "Copied", "复制失败": "Copy failed",
   "Agent 动手前的人在回路确认": "Human-in-the-loop confirmation before the agent acts",
   "已关闭": "Dismissed", "撤销": "Undo",
   "这次发布几个组件？": "How many components ship this time?", "三个（核心）": "Three (core)", "五个（完整）": "Five (full)", "只发一个主推": "Just one headline",

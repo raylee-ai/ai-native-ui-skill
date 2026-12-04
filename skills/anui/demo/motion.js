@@ -68,7 +68,7 @@ let side = 0;
 function play() { ballSpring.p = params_(); if (RM()) { side = 1 - side; ballSpring.jump(side); return; } side = 1 - side; ballSpring.set(side, side ? +V.value : -V.value); blip(1200, 0.02); }
 q("#play").onclick = play;
 q("#retarget").onclick = () => { play(); setTimeout(() => play(), 120); }; /* interrupt mid-flight: velocity is preserved */
-q("#copy").onclick = (e) => { navigator.clipboard && navigator.clipboard.writeText(q("#css").textContent).catch(() => {}); e.currentTarget.textContent = "已复制"; setTimeout(() => (e.currentTarget.textContent = "复制 CSS"), 1200); };
+bindClipboard(q("#copy"), q("#copy"), () => q("#css").textContent, "复制 CSS");
 load("pop");
 
 /* ── toasts: enter spring / exit ease-in, stack, interruptible ── */
@@ -146,7 +146,7 @@ async function run() {
     <div class="m-row" style="margin-top:10px;justify-content:flex-end"><button class="m-btn m-press" data-a="no">拒绝</button><button class="m-btn pri m-press" data-a="ok">允许</button></div>`;
   slot.appendChild(a); lbl.textContent = "等待你的确认"; pres.classList.add("idle"); blip(900, 0.05, 0.03, "triangle");
   const nudge = setTimeout(() => { a.classList.remove("in"); void a.offsetWidth; a.classList.add("nudge"); }, 4000); /* one-time attention nudge, never loops */
-  a.onclick = (e) => { const b = e.target.closest("[data-a]"); if (!b) return; clearTimeout(nudge); a.classList.add("out"); setTimeout(() => (a.remove()), 160);
+  a.onclick = (e) => { const b = e.target.closest("[data-a]"); if (!b) return; a.onclick = null; clearTimeout(nudge); a.classList.add("out"); setTimeout(() => (a.remove()), 160);
     setProg(1); lbl.textContent = b.dataset.a === "ok" ? "已完成" : "已停止"; running = false; };
 }
 q("#run").onclick = run;

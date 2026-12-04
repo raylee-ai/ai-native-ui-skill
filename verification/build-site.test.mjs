@@ -1,0 +1,31 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+
+test('build replaces its own site and preserves unknown files and source directories', t => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'anui-build-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  for (const sub of ['scripts', 'site', 'skills/anui/demo', 'existing']) mkdirSync(path.join(dir, sub), { recursive: true });
+  cpSync(new URL('../scripts/build-site.mjs', import.meta.url), path.join(dir, 'scripts/build-site.mjs'));
+  const write = (p, text) => writeFileSync(path.join(dir,p), text);
+  const read = p => readFileSync(path.join(dir,p), 'utf8');
+  const build = output => spawnSync(process.execPath,['scripts/build-site.mjs'],{ cwd: dir, env: { ...process.env, SITE_DIR: output }, encoding: 'utf8' });
+  write('site/index.html', 'title');
+  write('skills/anui/demo/index.html', 'demo');
+  write('existing/notes.txt', 'research');
+  assert.equal(build('_site').status, 0);
+  write('skills/anui/demo/new.js', 'added later');
+  assert.equal(build('_site').status, 0);
+  assert.equal(read('_site/skills/anui/demo/new.js'), 'added later');
+  write('_site/notes.txt', 'untouched');
+  for (const output of ['_site','existing','site','.','skills/anui']) assert.notEqual(build(output).status, 0);
+  assert.equal(read('_site/notes.txt'), 'untouched');
+  assert.equal(read('site/index.html'), 'title');
+  assert.equal(read('existing/notes.txt'), 'research');
+  symlinkSync('existing', path.join(dir,'linked'));
+  assert.notEqual(build('linked/output').status, 0);
+  assert.equal(existsSync(path.join(dir,'existing/output')), false);
+});

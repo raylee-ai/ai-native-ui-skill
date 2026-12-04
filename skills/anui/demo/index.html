@@ -190,14 +190,44 @@ function section(id, title, caption, { minH = 300, variants, onVariant, align = 
 /* body portal for overlays (keeps shadows out of overflow:hidden stages — clip-audit) */
 const portal = document.body;
 
+/* Clipboard feedback belongs to the most recent click on this control. */
+function bindClipboard(button, label, readText, idleLabel) {
+  let revision = 0, reset;
+  const status = document.createElement("span");
+  status.className = "sr-only";
+  status.setAttribute("role", "status");
+  button.after(status);
+  button.onclick = async () => {
+    const current = ++revision;
+    clearTimeout(reset);
+    label.textContent = T(idleLabel);
+    status.textContent = "";
+    let message;
+    try {
+      await navigator.clipboard.writeText(readText());
+      message = T("已复制");
+    } catch {
+      message = T("复制失败");
+    }
+    if (current !== revision || !button.isConnected) return;
+    label.textContent = message;
+    status.textContent = message;
+    reset = setTimeout(() => {
+      if (current !== revision) return;
+      label.textContent = T(idleLabel);
+      status.textContent = "";
+    }, 1200);
+  };
+}
+
 /* IME-safe Enter (craft-rules.md §D) */
 function imeEnter(el, onSend) {
-  let lastEnd = 0;
+  let lastEnd = -Infinity;
   el.addEventListener("compositionend", () => { lastEnd = performance.now(); });
   el.addEventListener("keydown", (e) => {
     if (e.key !== "Enter" || e.shiftKey) return;
     if (e.isComposing || e.keyCode === 229) return;
-    if (performance.now() - lastEnd < 500) { e.preventDefault(); lastEnd = 0; return; }
+    if (performance.now() - lastEnd < 500) { e.preventDefault(); lastEnd = -Infinity; return; }
     e.preventDefault(); onSend();
   });
 }
@@ -478,6 +508,7 @@ function streamInto(el, text, { cps = 2, tick = 9, tail = 6, caret = true, onDon
   let model = 0, variant = "Rounded", listening = false;
   const body = section("prompt-bar", "Prompt Bar", "@ 数据源、/ 命令、模型选择与听写", { minH: 400, variants: ["Rounded", "Pill"], onVariant: (v) => { variant = v; draw(); }, align: "end" });
   function draw() {
+    const draft = $("textarea", body)?.value || "";
     const pill = variant === "Pill";
     body.innerHTML = `<div class="w-full max-w-105">
       <div class="anchor relative">
@@ -493,29 +524,33 @@ function streamInto(el, text, { cps = 2, tick = 9, tail = 6, caret = true, onDon
             <button class="send flex size-7 shrink-0 items-center justify-center transition-[background-color,color,transform] duration-200 enabled:active:scale-[0.94] ${pill ? "rounded-full" : "rounded-[8px]"}" aria-label="发送" disabled style="background:var(--line-strong);color:var(--ink-2)">${ic("up", 16, 2.4)}</button>
           </div></div></div>
       <p class="sent m-0 mt-2 h-4 text-center text-[12px] text-ink-3"></p></div>`;
+    $("textarea", body).value = draft;
     wire();
   }
   function wire() {
     const ta = $("textarea", body), send = $(".send", body), menu = $(".menu", body), rows = $(".mrows", body), glide = $(".glide", body);
     let items = [], act = 0, kind = null;
     const sync = () => { const ok = !!ta.value.trim(); send.disabled = !ok; send.style.background = ok ? "var(--ink)" : "var(--line-strong)"; send.style.color = ok ? "var(--surface)" : "var(--ink-2)"; };
-    const placeGlide = () => { const r = rows.children[act]; if (!r) { glide.style.opacity = 0; return; } glide.style.top = r.offsetTop + 4 + "px"; glide.style.height = r.offsetHeight + "px"; glide.style.opacity = 1; };
+    const placeGlide = () => { const r = kind && rows.querySelector('[data-i="' + act + '"]');
+      for (const option of rows.querySelectorAll("[data-i]")) option.setAttribute("aria-selected", String(option === r));
+      if (r) ta.setAttribute("aria-activedescendant", r.id); else ta.removeAttribute("aria-activedescendant");
+      if (!r) { glide.style.opacity = 0; return; } glide.style.top = r.offsetTop + 4 + "px"; glide.style.height = r.offsetHeight + "px"; glide.style.opacity = 1; };
     const openMenu = (k, q) => {
       kind = k; items = (k === "at" ? SOURCES : CMDS).filter((x) => x[1].toLowerCase().replace("/", "").startsWith(q.toLowerCase()));
       if (!items.length) { rows.innerHTML = `<div class="flex h-9 items-center px-2 text-[12px] text-ink-3">没有匹配项</div>`; glide.style.opacity = 0; }
       else rows.innerHTML = items.map((x, i) => `<div role="option" id="pb-o${i}" aria-selected="${i === act}" data-i="${i}" class="relative z-10 flex h-9 w-full items-center gap-2.5 rounded-[6px] px-2 text-left">
           <span class="flex size-[22px] shrink-0 items-center justify-center text-ink-2">${ic(x[0], 16)}</span><span class="shrink-0 text-[13px] font-medium text-ink">${x[1]}</span>
           <span class="min-w-0 flex-1 truncate text-[12px] text-ink-3">${x[2]}</span>${k === "at" ? `<span class="shrink-0 text-[12px] font-medium ${x[3] ? "text-ink-3" : "text-accent-ink"}">${x[3] ? "已连接" : "连接"}</span>` : ""}</div>`).join("") + `<div class="mt-1 px-2 pt-1.5 pb-1 text-[12px] text-ink-3 hl-t">↑↓ 选择，Enter 确认，Esc 关闭</div>`;
-      menu.classList.remove("hidden"); menu.style.animation = "pop-in 160ms var(--ease-out-strong) both"; menu.style.transformOrigin = "bottom left"; ta.setAttribute("aria-activedescendant", "pb-o" + act); requestAnimationFrame(placeGlide);
+      menu.classList.remove("hidden"); menu.style.animation = "pop-in 160ms var(--ease-out-strong) both"; menu.style.transformOrigin = "bottom left"; placeGlide(); requestAnimationFrame(placeGlide);
     };
-    const close = () => { menu.classList.add("hidden"); kind = null; act = 0; };
+    const close = () => { menu.classList.add("hidden"); kind = null; act = 0; ta.removeAttribute("aria-activedescendant"); };
     rows.onmousemove = (e) => { const r = e.target.closest("[data-i]"); if (r && +r.dataset.i !== act) { act = +r.dataset.i; placeGlide(); } };
     const pick = () => { const x = items[act]; if (!x) return; ta.value = ta.value.replace(/[@/][^\s@/]*$/, (kind === "at" ? "@" + x[1] : x[1]) + " "); close(); sync(); ta.focus(); };
-    rows.onclick = (e) => { if (e.target.closest("[data-i]")) pick(); };
+    rows.onclick = (e) => { const option = e.target.closest("[data-i]"); if (option) { act = +option.dataset.i; pick(); } };
     ta.addEventListener("input", () => { sync(); const m = ta.value.match(/(^|\s)([@/])([^\s@/]*)$/); if (m) { act = 0; openMenu(m[2] === "@" ? "at" : "slash", m[3]); } else close(); });
-    ta.addEventListener("keydown", (e) => { if (!kind) return; if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); act = (act + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length; placeGlide(); } else if (e.key === "Escape") close(); else if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); e.stopImmediatePropagation(); pick(); } });
+    ta.addEventListener("keydown", (e) => { if (!kind) return; if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); if (!items.length) return; act = (act + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length; placeGlide(); } else if (e.key === "Escape") close(); });
     const go = () => { if (kind) return; const t = ta.value.trim(); if (!t) return; $(".sent", body).textContent = "已发送：" + t; ta.value = ""; sync(); };
-    imeEnter(ta, go); send.onclick = go;
+    imeEnter(ta, () => kind ? pick() : go()); send.onclick = go;
     $(".plus", body).onclick = () => { ta.value += (ta.value && !ta.value.endsWith(" ") ? " " : "") + "@"; ta.dispatchEvent(new Event("input")); ta.focus(); };
     $(".dict", body).onclick = () => { listening = !listening; draw(); };
     const mdl = $(".mdl", body);
@@ -713,17 +748,20 @@ function streamInto(el, text, { cps = 2, tick = 9, tail = 6, caret = true, onDon
     <div id="search-list" role="listbox" class="relative flex flex-col gap-px p-1"><div class="glide"></div><div class="res relative flex flex-col gap-px"></div></div></div>
     <p class="picked m-0 mt-2 h-4 text-center text-[12px] text-ink-3"></p></div>`;
   const inp = $("input", body), res = $(".res", body), g = $(".glide", body); let act = 0, list = ITEMS;
-  const place = () => { const r = res.children[act]; if (!r || !r.dataset.i) { g.style.opacity = 0; return; } g.style.top = r.offsetTop + 4 + "px"; g.style.height = r.offsetHeight + "px"; g.style.opacity = 1; };
+  const place = () => { const r = res.querySelector('[data-i="' + act + '"]');
+    for (const option of res.querySelectorAll("[data-i]")) option.setAttribute("aria-selected", String(option === r));
+    if (r) inp.setAttribute("aria-activedescendant", r.id); else inp.removeAttribute("aria-activedescendant");
+    if (!r) { g.style.opacity = 0; return; } g.style.top = r.offsetTop + 4 + "px"; g.style.height = r.offsetHeight + "px"; g.style.opacity = 1; };
   const draw = () => {
     list = ITEMS.filter((x) => x.includes(inp.value.trim())); act = Math.min(act, Math.max(0, list.length - 1));
-    res.innerHTML = list.length ? list.map((x, i) => `<button role="option" aria-selected="${i === act}" data-i="${i}" class="relative z-10 flex h-8 w-full items-center rounded-[6px] px-2 text-left text-[13px] text-ink" style="animation:fade-in 150ms ease-out both">${x}</button>`).join("")
+    res.innerHTML = list.length ? list.map((x, i) => `<button role="option" id="search-option-${i}" aria-selected="${i === act}" data-i="${i}" class="relative z-10 flex h-8 w-full items-center rounded-[6px] px-2 text-left text-[13px] text-ink" style="animation:fade-in 150ms ease-out both">${x}</button>`).join("")
       : `<div class="flex flex-col items-center justify-center gap-1 px-4 py-8" style="animation:fade-in 250ms ease-out both"><span class="mb-1.5 flex size-8 items-center justify-center rounded-control bg-inset text-ink-3 shadow-hairline">${ic("search", 16)}</span><span class="text-[13px] font-medium text-ink">没有结果</span><span class="text-[12px] text-ink-3">换个关键词试试</span></div>`;
     requestAnimationFrame(place);
   };
   inp.oninput = () => { act = 0; draw(); };
   res.onmousemove = (e) => { const b = e.target.closest("[data-i]"); if (b) { act = +b.dataset.i; place(); } };
   res.onclick = (e) => { const b = e.target.closest("[data-i]"); if (b) $(".picked", body).textContent = "已运行：" + list[+b.dataset.i]; };
-  inp.addEventListener("keydown", (e) => { if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); act = (act + (e.key === "ArrowDown" ? 1 : -1) + list.length) % list.length; place(); } });
+  inp.addEventListener("keydown", (e) => { if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); if (!list.length) return; act = (act + (e.key === "ArrowDown" ? 1 : -1) + list.length) % list.length; place(); } });
   imeEnter(inp, () => { if (list[act]) $(".picked", body).textContent = "已运行：" + list[act]; });
   draw();
 })();
@@ -834,9 +872,10 @@ function streamInto(el, text, { cps = 2, tick = 9, tail = 6, caret = true, onDon
       <div class="flex h-11 items-center gap-2 px-4 text-[13px] hl-b"><span class="inline-flex min-w-0 items-center gap-[7px]"><span class="shrink-0 text-ink-3">${ic("code", 14)}</span><span class="truncate font-mono leading-none text-ink">churn.ts</span></span>
         ${v === "Diff" ? `<span class="ml-auto inline-flex items-center gap-2 font-mono text-[12px] leading-none tnum"><span class="text-green">+3</span><span class="text-red">−2</span></span>` : `<button class="cp ml-auto inline-flex items-center gap-1 rounded-[6px] px-1.5 py-0.5 text-[12px] text-ink-3 transition-colors duration-100 hover:bg-hover hover:text-ink">${ic("copy", 12)}<span>复制</span></button>`}</div>
       <div class="relative py-3 font-mono text-[12px] leading-[1.65] text-ink-2">${v === "Code"
-        ? `<span class="pointer-events-none absolute inset-y-0 left-8 vline"></span>${CODE.map((l, i) => `<div class="grid grid-cols-[32px_minmax(0,1fr)] items-start"><span class="select-none text-center text-[12px] text-ink-3">${i + 1}</span><span class="pr-3 pl-3 break-words whitespace-pre-wrap">${l}</span></div>`).join("")}`
+        ? `<span class="pointer-events-none absolute inset-y-0 left-8 vline"></span>${CODE.map((l, i) => `<div class="grid grid-cols-[32px_minmax(0,1fr)] items-start"><span class="select-none text-center text-[12px] text-ink-3">${i + 1}</span><span data-copy-line class="pr-3 pl-3 break-words whitespace-pre-wrap">${l}</span></div>`).join("")}`
         : DIFF.map(([a, b, t, l]) => `<div class="relative grid grid-cols-[28px_28px_minmax(0,1fr)] items-start ${t === "add" ? "bg-green-tint" : t === "del" ? "bg-red-tint" : ""}">${t ? `<span class="absolute inset-y-0 left-0 w-[2px] ${t === "add" ? "bg-green" : "bg-red"}" aria-hidden="true"></span>` : ""}<span class="select-none text-center text-[12px] ${t === "del" ? "text-red" : "text-ink-3"}">${a ?? ""}</span><span class="select-none text-center text-[12px] ${t === "add" ? "text-green" : "text-ink-3"}">${b ?? ""}</span><span class="pr-3 pl-1 break-words whitespace-pre-wrap ${t === "add" ? "text-green" : t === "del" ? "text-red" : ""}">${l}</span></div>`).join("")}</div></div>`;
-    const cp = $(".cp", body); if (cp) cp.onclick = () => { $("span", cp).textContent = "已复制"; setTimeout(() => ($("span", cp).textContent = "复制"), 1200); };
+    const cp = $(".cp", body);
+    if (cp) bindClipboard(cp, $("span", cp), () => $$("[data-copy-line]", body).map(line => line.textContent).join("\n"), "复制");
   }
   draw();
 })();
